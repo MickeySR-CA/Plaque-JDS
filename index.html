@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Validation de plaques — API LAPI + CSV</title>
+  <title>Validation de plaques — Registre des unités</title>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <style>
     body {
       font-family: system-ui, -apple-system, sans-serif;
@@ -23,15 +24,15 @@
     h1 { font-size: 1.4rem; margin-top: 0; }
     h2 { font-size: 1.05rem; margin-top: 0; }
     .ligne { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
-    input[type="text"], input[type="password"] {
+    input[type="text"] {
       flex: 1;
       min-width: 180px;
       padding: 0.55rem 0.75rem;
       font-size: 1rem;
       border: 1px solid #b8c2cc;
       border-radius: 6px;
+      text-transform: uppercase;
     }
-    #champPlaque { text-transform: uppercase; }
     button {
       padding: 0.55rem 0.9rem;
       font-size: 0.95rem;
@@ -73,22 +74,7 @@
   </style>
 </head>
 <body>
-  <h1>Vérification de plaques — API LAPI + CSV</h1>
-
-  <!-- 0. Configuration API LAPI -->
-  <div class="carte">
-    <h2>0. Configuration de l'API LAPI</h2>
-    <div class="ligne" style="margin-bottom:0.5rem;">
-      <input type="text" id="urlApi" value="https://platerecognizer.com/v1/plate-reader/" placeholder="URL de l'endpoint LAPI" />
-    </div>
-    <div class="ligne">
-      <input type="password" id="tokenApi" placeholder="Jeton API (ex. : Token XXXXX ou clé)" />
-      <input type="text" id="regionsApi" value="ca" placeholder="Région(s), ex. : ca" style="max-width:130px; min-width:90px;" />
-    </div>
-    <p class="petit">
-      Astuce : évite d'exposer un jeton sensible sur un dépôt web public ; pour un usage personnel, saisis-le localement ou passe par un relais sécurisé.
-    </p>
-  </div>
+  <h1>Vérification de plaques — Registre des unités</h1>
 
   <!-- 1. Chargement CSV -->
   <div class="carte">
@@ -112,16 +98,17 @@
     <div id="zoneResultat"></div>
   </div>
 
-  <!-- 3. Envoi photo vers API LAPI -->
+  <!-- 3. Lecture par photo (OCR) -->
   <div class="carte">
-    <h2>3. Analyser une photo via l'API LAPI</h2>
-    <input type="file" id="fichierPhoto" accept="image/*" capture="environment" />
-    <div id="etatLapi" class="petit" style="margin-top:0.5rem;"></div>
-    <img id="apercu" alt="Aperçu de la photo envoyée à l'API LAPI" />
+    <h2>3. Extraire depuis une photo (OCR local)</h2>
+    <input type="file" id="fichierPhoto" accept="image/*" />
+    <div id="etatOcr" class="petit" style="margin-top:0.5rem;"></div>
+    <img id="apercu" alt="Aperçu de la photo sélectionnée" />
     <div id="zoneCandidats" class="candidats" style="margin-top:0.5rem;"></div>
   </div>
 
   <script>
+    // Map<plaqueNormalisee, Array<ObjetVehicule>>
     let registrePlaques = new Map();
     let totalLignesChargees = 0;
 
@@ -134,6 +121,11 @@
         .replace(/[^A-Z0-9]/g, "");
     }
 
+    function estCandidatPlaque(norm) {
+      return norm.length >= 5 && norm.length <= 8 && /[A-Z]/.test(norm) && /[0-9]/.test(norm);
+    }
+
+    // Découpe une ligne CSV en tenant compte des guillemets doubles
     function decouperLigneCsv(ligne, sep) {
       const champs = [];
       let courant = "";
@@ -160,7 +152,7 @@
     }
 
     function parserCsv(texte) {
-      const propre = texte.replace(/^\uFEFF/, "");
+      const propre = texte.replace(/^\uFEFF/, ""); // Retire le BOM UTF-8 d'Excel si présent
       const lignes = propre.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
       const map = new Map();
       let compteur = 0;
@@ -171,6 +163,7 @@
 
       for (let i = 1; i < lignes.length; i++) {
         const cols = decouperLigneCsv(lignes[i], sep);
+        // Colonnes : 0=UNITES, 1=DateAchat, 2=Nom1, 3=Prénom1, 4=Nom2, 5=Prénom2, 6=Fabricant, 7=Modèle, 8=Couleur, 9=Immatriculation
         const immatBrute = cols[9] || "";
         const cle = normaliserPlaque(immatBrute);
         if (!cle) continue;
@@ -226,67 +219,24 @@
 
       const blocs = correspondances.map(v => {
         const vehiculeDesc = [v.fabricant, v.modele].filter(Boolean).join(" ") || "Véhicule non précisé";
-        const couleurTxt = v.couleur ? ` · Couleur : ${v.couleur}` : "";
-        const achatTxt = v.dateAchat ? `<br /><span class="petit">Date d'achat : ${v.dateAchat}</span>` : "";
+        const couleurTxt = v.couleur ? ` <strong>Couleur :</strong> ${v.couleur}` : "";
+        const achatTxt = v.dateAchat ? `<br /><span class="petit"><strong>Date d'achat :</strong> ${v.dateAchat}</span>` : "";
 
         return `
           <div class="fiche-vehicule">
             <strong>Unité : ${v.unite || "—"}</strong> (${v.immatriculationAffichage})<br />
-            Occupant(s) : ${formaterOccupants(v)}<br />
-            Véhicule : ${vehiculeDesc}${couleurTxt}
+            <strong>Occupant(s) :</strong> ${formaterOccupants(v)}<br />
+            <strong>Véhicule :</strong> ${vehiculeDesc}</strong><br />
+            ${couleurTxt}<br />
             ${achatTxt}
           </div>`;
       }).join("");
 
       zone.innerHTML = `
         <div class="resultat ok">
-          <strong>PRÉSENTE AU REGISTRE (${correspondances.length} fiche(s))</strong>
+          <strong>PRÉSENTE AU REGISTRE</strong>
           ${blocs}
         </div>`;
-    }
-
-    // Appel générique vers l'API LAPI (compatible format type Plate Recognizer)
-    async function appelerApiLapi(fichierImage) {
-      const url = document.getElementById("urlApi").value.trim();
-      const tokenBrut = document.getElementById("tokenApi").value.trim();
-      const regions = document.getElementById("regionsApi").value.trim();
-
-      if (!url) {
-        throw new Error("L'URL de l'API LAPI est vide.");
-      }
-
-      const formData = new FormData();
-      formData.append("upload", fichierImage);
-      if (regions) {
-        formData.append("regions", regions);
-      }
-
-      const headers = {};
-      if (tokenBrut) {
-        // Ajoute 'Token ' automatiquement si l'utilisateur n'a collé que la clé
-        headers["Authorization"] = tokenBrut.startsWith("Token ") ? tokenBrut : `Token ${tokenBrut}`;
-      }
-
-      const reponse = await fetch(url, {
-        method: "POST",
-        headers,
-        body: formData
-      });
-
-      if (!reponse.ok) {
-        const texteErr = await reponse.text();
-        throw new Error(`HTTP ${reponse.status} — ${texteErr || "Erreur API LAPI"}`);
-      }
-
-      const data = await reponse.json();
-      // Adapte ici si ton API renvoie un autre chemin que data.results[].plate
-      const detections = Array.isArray(data.results) ? data.results : [];
-      return detections
-        .map(item => ({
-          plaque: normaliserPlaque(item.plate || ""),
-          score: typeof item.score === "number" ? Math.round(item.score * 100) : null
-        }))
-        .filter(d => d.plaque.length > 0);
     }
 
     document.getElementById("fichierCsv").addEventListener("change", async (e) => {
@@ -311,41 +261,48 @@
       if (!fichier) return;
 
       const img = document.getElementById("apercu");
-      const etat = document.getElementById("etatLapi");
+      const etat = document.getElementById("etatOcr");
       const zoneCand = document.getElementById("zoneCandidats");
 
       img.src = URL.createObjectURL(fichier);
       img.style.display = "block";
       zoneCand.innerHTML = "";
-      etat.textContent = "Envoi de la photo à l'API LAPI en cours...";
+      etat.textContent = "Analyse OCR en cours...";
 
       try {
-        const detections = await appelerApiLapi(fichier);
+        const { data } = await Tesseract.recognize(fichier, "eng", {
+          tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789- "
+        });
 
-        if (detections.length === 0) {
-          etat.textContent = "Aucune plaque détectée par l'API LAPI sur cette image.";
+        const lignes = data.text.split(/\r?\n/);
+        const candidats = [...new Set(
+          lignes
+            .map(l => normaliserPlaque(l))
+            .filter(estCandidatPlaque)
+        )];
+
+        etat.textContent = `Texte brut détecté : "${data.text.trim().replace(/\s+/g, " ")}"`;
+
+        if (candidats.length === 0) {
+          zoneCand.innerHTML = `<span class="petit">Aucun candidat de plaque détecté.</span>`;
           return;
         }
 
-        const resume = detections.map(d => d.score !== null ? `${d.plaque} (${d.score}%)` : d.plaque).join(", ");
-        etat.textContent = `Plaques détectées : ${resume}`;
-
-        zoneCand.innerHTML = `<div class="petit">Clique sur une plaque détectée pour vérifier dans le CSV :</div>`;
-        detections.forEach(det => {
+        zoneCand.innerHTML = `<div class="petit">Candidats détectés (cliquer pour vérifier) :</div>`;
+        candidats.forEach(cand => {
           const btn = document.createElement("button");
-          btn.textContent = det.score !== null ? `${det.plaque} (${det.score}%)` : det.plaque;
+          btn.textContent = cand;
           btn.onclick = () => {
-            document.getElementById("champPlaque").value = det.plaque;
-            afficherValidation(det.plaque);
+            document.getElementById("champPlaque").value = cand;
+            afficherValidation(cand);
           };
           zoneCand.appendChild(btn);
         });
 
-        // Valide automatiquement la première plaque retournée
-        document.getElementById("champPlaque").value = detections[0].plaque;
-        afficherValidation(detections[0].plaque);
+        document.getElementById("champPlaque").value = candidats[0];
+        afficherValidation(candidats[0]);
       } catch (err) {
-        etat.textContent = `Erreur LAPI : ${err.message}`;
+        etat.textContent = `Erreur OCR : ${err.message}`;
       }
     });
   </script>
