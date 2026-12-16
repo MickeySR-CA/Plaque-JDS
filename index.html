@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Validation de plaques — Registre des unités</title>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 760px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      background: #f6f7f9;
+      color: #1e242b;
+    }
+    .carte {
+      background: #ffffff;
+      border: 1px solid #dce1e7;
+      border-radius: 10px;
+      padding: 1rem 1.25rem;
+      margin-bottom: 1rem;
+    }
+    h1 { font-size: 1.4rem; margin-top: 0; }
+    h2 { font-size: 1.05rem; margin-top: 0; }
+    .ligne { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+    input[type="text"] {
+      flex: 1;
+      min-width: 180px;
+      padding: 0.55rem 0.75rem;
+      font-size: 1rem;
+      border: 1px solid #b8c2cc;
+      border-radius: 6px;
+      text-transform: uppercase;
+    }
+    button {
+      padding: 0.55rem 0.9rem;
+      font-size: 0.95rem;
+      border: none;
+      border-radius: 6px;
+      background: #1d5fd6;
+      color: #fff;
+      cursor: pointer;
+    }
+    button:hover { background: #1649a8; }
+    .resultat {
+      border-left: 5px solid #6c757d;
+      padding: 0.85rem 1rem;
+      border-radius: 6px;
+      background: #f8f9fa;
+      margin-top: 0.75rem;
+    }
+    .ok { border-left-color: #198754; background: #eaf7ef; }
+    .ko { border-left-color: #dc3545; background: #fdecea; }
+    .petit { font-size: 0.88rem; color: #52606d; }
+    .fiche-vehicule {
+      margin-top: 0.5rem;
+      padding-top: 0.5rem;
+      border-top: 1px solid rgba(0, 0, 0, 0.08);
+    }
+    img#apercu {
+      max-width: 100%;
+      max-height: 240px;
+      margin-top: 0.75rem;
+      border-radius: 6px;
+      display: none;
+    }
+    .candidats button {
+      background: #e6eefc;
+      color: #1649a8;
+      margin: 0.25rem 0.25rem 0 0;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <h1>Vérification de plaques — Registre des unités</h1>
+
+  <!-- 1. Chargement CSV -->
+  <div class="carte">
+    <h2>1. Charger le fichier CSV</h2>
+    <div class="ligne">
+      <input type="file" id="fichierCsv" accept=".csv,text/csv,text/plain" />
+      <span id="etatCsv" class="petit">0 véhicule chargé</span>
+    </div>
+    <p class="petit">
+      Structure attendue : <code>UNITES,DateAchat,Nom1,Prénom1,Nom2,Prénom2,Fabricant,Modèle,Couleur,Immatriculation</code>
+    </p>
+  </div>
+
+  <!-- 2. Saisie manuelle -->
+  <div class="carte">
+    <h2>2. Vérifier une plaque</h2>
+    <div class="ligne">
+      <input type="text" id="champPlaque" placeholder="Ex. : H42 FTR" />
+      <button id="btnVerifier">Vérifier</button>
+    </div>
+    <div id="zoneResultat"></div>
+  </div>
+
+  <!-- 3. Lecture par photo (OCR) -->
+  <div class="carte">
+    <h2>3. Extraire depuis une photo (OCR local)</h2>
+    <input type="file" id="fichierPhoto" accept="image/*" />
+    <div id="etatOcr" class="petit" style="margin-top:0.5rem;"></div>
+    <img id="apercu" alt="Aperçu de la photo sélectionnée" />
+    <div id="zoneCandidats" class="candidats" style="margin-top:0.5rem;"></div>
+  </div>
+
+  <script>
+    // Map<plaqueNormalisee, Array<ObjetVehicule>>
+    let registrePlaques = new Map();
+    let totalLignesChargees = 0;
+
+    function normaliserPlaque(texte) {
+      if (!texte) return "";
+      return texte
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, "");
+    }
+
+    function estCandidatPlaque(norm) {
+      return norm.length >= 5 && norm.length <= 8 && /[A-Z]/.test(norm) && /[0-9]/.test(norm);
+    }
+
+    // Découpe une ligne CSV en tenant compte des guillemets doubles
+    function decouperLigneCsv(ligne, sep) {
+      const champs = [];
+      let courant = "";
+      let entreGuillemets = false;
+
+      for (let i = 0; i < ligne.length; i++) {
+        const ch = ligne[i];
+        if (ch === '"') {
+          if (entreGuillemets && ligne[i + 1] === '"') {
+            courant += '"';
+            i++;
+          } else {
+            entreGuillemets = !entreGuillemets;
+          }
+        } else if (ch === sep && !entreGuillemets) {
+          champs.push(courant.trim());
+          courant = "";
+        } else {
+          courant += ch;
+        }
+      }
+      champs.push(courant.trim());
+      return champs;
+    }
+
+    function parserCsv(texte) {
+      const propre = texte.replace(/^\uFEFF/, ""); // Retire le BOM UTF-8 d'Excel si présent
+      const lignes = propre.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const map = new Map();
+      let compteur = 0;
+
+      if (lignes.length < 2) return { map, compteur };
+
+      const sep = lignes[0].includes(";") ? ";" : ",";
+
+      for (let i = 1; i < lignes.length; i++) {
+        const cols = decouperLigneCsv(lignes[i], sep);
+        // Colonnes : 0=UNITES, 1=DateAchat, 2=Nom1, 3=Prénom1, 4=Nom2, 5=Prénom2, 6=Fabricant, 7=Modèle, 8=Couleur, 9=Immatriculation
+        const immatBrute = cols[9] || "";
+        const cle = normaliserPlaque(immatBrute);
+        if (!cle) continue;
+
+        const vehicule = {
+          unite: cols[0] || "",
+          dateAchat: cols[1] || "",
+          nom1: cols[2] || "",
+          prenom1: cols[3] || "",
+          nom2: cols[4] || "",
+          prenom2: cols[5] || "",
+          fabricant: cols[6] || "",
+          modele: cols[7] || "",
+          couleur: cols[8] || "",
+          immatriculationAffichage: immatBrute || cle
+        };
+
+        if (!map.has(cle)) {
+          map.set(cle, []);
+        }
+        map.get(cle).push(vehicule);
+        compteur++;
+      }
+
+      return { map, compteur };
+    }
+
+    function formaterOccupants(v) {
+      const p1 = [v.prenom1, v.nom1].filter(Boolean).join(" ");
+      const p2 = [v.prenom2, v.nom2].filter(Boolean).join(" ");
+      if (p1 && p2) return `${p1} et ${p2}`;
+      return p1 || p2 || "Non précisé";
+    }
+
+    function afficherValidation(plaqueBrute) {
+      const cle = normaliserPlaque(plaqueBrute);
+      const zone = document.getElementById("zoneResultat");
+
+      if (!cle) {
+        zone.innerHTML = `<div class="resultat ko"><strong>Aucune immatriculation saisie.</strong></div>`;
+        return;
+      }
+
+      const correspondances = registrePlaques.get(cle);
+      if (!correspondances || correspondances.length === 0) {
+        zone.innerHTML = `
+          <div class="resultat ko">
+            <strong>NON RÉPERTORIÉE — ${cle}</strong><br />
+            <span class="petit">Aucune fiche trouvée pour cette immatriculation (${totalLignesChargees} ligne(s) dans le CSV).</span>
+          </div>`;
+        return;
+      }
+
+      const blocs = correspondances.map(v => {
+        const vehiculeDesc = [v.fabricant, v.modele].filter(Boolean).join(" ") || "Véhicule non précisé";
+        const couleurTxt = v.couleur ? ` · Couleur : ${v.couleur}` : "";
+        const achatTxt = v.dateAchat ? `<br /><span class="petit">Date d'achat : ${v.dateAchat}</span>` : "";
+
+        return `
+          <div class="fiche-vehicule">
+            <strong>Unité : ${v.unite || "—"}</strong> (${v.immatriculationAffichage})<br />
+            Occupant(s) : ${formaterOccupants(v)}<br />
+            Véhicule : ${vehiculeDesc}${couleurTxt}
+            ${achatTxt}
+          </div>`;
+      }).join("");
+
+      zone.innerHTML = `
+        <div class="resultat ok">
+          <strong>PRÉSENTE AU REGISTRE (${correspondances.length} fiche(s))</strong>
+          ${blocs}
+        </div>`;
+    }
+
+    document.getElementById("fichierCsv").addEventListener("change", async (e) => {
+      const fichier = e.target.files[0];
+      if (!fichier) return;
+      const texte = await fichier.text();
+      const res = parserCsv(texte);
+      registrePlaques = res.map;
+      totalLignesChargees = res.compteur;
+      document.getElementById("etatCsv").textContent = `${totalLignesChargees} véhicule(s) chargé(s)`;
+    });
+
+    document.getElementById("btnVerifier").addEventListener("click", () => {
+      afficherValidation(document.getElementById("champPlaque").value);
+    });
+    document.getElementById("champPlaque").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") afficherValidation(e.target.value);
+    });
+
+    document.getElementById("fichierPhoto").addEventListener("change", async (e) => {
+      const fichier = e.target.files[0];
+      if (!fichier) return;
+
+      const img = document.getElementById("apercu");
+      const etat = document.getElementById("etatOcr");
+      const zoneCand = document.getElementById("zoneCandidats");
+
+      img.src = URL.createObjectURL(fichier);
+      img.style.display = "block";
+      zoneCand.innerHTML = "";
+      etat.textContent = "Analyse OCR en cours...";
+
+      try {
+        const { data } = await Tesseract.recognize(fichier, "eng", {
+          tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789- "
+        });
+
+        const lignes = data.text.split(/\r?\n/);
+        const candidats = [...new Set(
+          lignes
+            .map(l => normaliserPlaque(l))
+            .filter(estCandidatPlaque)
+        )];
+
+        etat.textContent = `Texte brut détecté : "${data.text.trim().replace(/\s+/g, " ")}"`;
+
+        if (candidats.length === 0) {
+          zoneCand.innerHTML = `<span class="petit">Aucun candidat de plaque détecté.</span>`;
+          return;
+        }
+
+        zoneCand.innerHTML = `<div class="petit">Candidats détectés (cliquer pour vérifier) :</div>`;
+        candidats.forEach(cand => {
+          const btn = document.createElement("button");
+          btn.textContent = cand;
+          btn.onclick = () => {
+            document.getElementById("champPlaque").value = cand;
+            afficherValidation(cand);
+          };
+          zoneCand.appendChild(btn);
+        });
+
+        document.getElementById("champPlaque").value = candidats[0];
+        afficherValidation(candidats[0]);
+      } catch (err) {
+        etat.textContent = `Erreur OCR : ${err.message}`;
+      }
+    });
+  </script>
+</body>
+</html>
