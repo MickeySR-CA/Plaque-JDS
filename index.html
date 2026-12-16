@@ -225,15 +225,16 @@
         return `
           <div class="fiche-vehicule">
             <strong>Unité : ${v.unite || "—"}</strong> (${v.immatriculationAffichage})<br />
-            Occupant(s) : ${formaterOccupants(v)}<br />
-            Véhicule : ${vehiculeDesc}${couleurTxt}
-            ${achatTxt}
+            <strong>Occupant(s) :</strong> ${formaterOccupants(v)}<br />
+            <strong>Véhicule :</strong> ${vehiculeDesc}</strong><br />
+            <strong>${couleurTxt}<br />
+            ${achatTxt}</strong>
           </div>`;
       }).join("");
 
       zone.innerHTML = `
         <div class="resultat ok">
-          <strong>PRÉSENTE AU REGISTRE (${correspondances.length} fiche(s))</strong>
+          <strong>PRÉSENTE AU REGISTRE</strong>
           ${blocs}
         </div>`;
     }
