@@ -219,16 +219,16 @@
 
       const blocs = correspondances.map(v => {
         const vehiculeDesc = [v.fabricant, v.modele].filter(Boolean).join(" ") || "Véhicule non précisé";
-        const couleurTxt = v.couleur ? ` · Couleur : ${v.couleur}` : "";
-        const achatTxt = v.dateAchat ? `<br /><span class="petit">Date d'achat : ${v.dateAchat}</span>` : "";
+        const couleurTxt = v.couleur ? ` <strong>Couleur :</strong> ${v.couleur}` : "";
+        const achatTxt = v.dateAchat ? `<br /><span class="petit"><strong>Date d'achat :</strong> ${v.dateAchat}</span>` : "";
 
         return `
           <div class="fiche-vehicule">
             <strong>Unité : ${v.unite || "—"}</strong> (${v.immatriculationAffichage})<br />
             <strong>Occupant(s) :</strong> ${formaterOccupants(v)}<br />
             <strong>Véhicule :</strong> ${vehiculeDesc}</strong><br />
-            <strong>${couleurTxt}<br />
-            ${achatTxt}</strong>
+            ${couleurTxt}<br />
+            ${achatTxt}
           </div>`;
       }).join("");
 
