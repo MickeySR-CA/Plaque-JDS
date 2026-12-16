@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Validation de plaques — Registre des unités</title>
-  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <style>
     body {
       font-family: system-ui, -apple-system, sans-serif;
@@ -58,19 +57,6 @@
       padding-top: 0.5rem;
       border-top: 1px solid rgba(0, 0, 0, 0.08);
     }
-    img#apercu {
-      max-width: 100%;
-      max-height: 240px;
-      margin-top: 0.75rem;
-      border-radius: 6px;
-      display: none;
-    }
-    .candidats button {
-      background: #e6eefc;
-      color: #1649a8;
-      margin: 0.25rem 0.25rem 0 0;
-      font-weight: 600;
-    }
   </style>
 </head>
 <body>
@@ -98,15 +84,6 @@
     <div id="zoneResultat"></div>
   </div>
 
-  <!-- 3. Lecture par photo (OCR) -->
-  <div class="carte">
-    <h2>3. Extraire depuis une photo (OCR local)</h2>
-    <input type="file" id="fichierPhoto" accept="image/*" />
-    <div id="etatOcr" class="petit" style="margin-top:0.5rem;"></div>
-    <img id="apercu" alt="Aperçu de la photo sélectionnée" />
-    <div id="zoneCandidats" class="candidats" style="margin-top:0.5rem;"></div>
-  </div>
-
   <script>
     // Map<plaqueNormalisee, Array<ObjetVehicule>>
     let registrePlaques = new Map();
@@ -119,10 +96,6 @@
         .replace(/[\u0300-\u036f]/g, "")
         .toUpperCase()
         .replace(/[^A-Z0-9]/g, "");
-    }
-
-    function estCandidatPlaque(norm) {
-      return norm.length >= 5 && norm.length <= 8 && /[A-Z]/.test(norm) && /[0-9]/.test(norm);
     }
 
     // Découpe une ligne CSV en tenant compte des guillemets doubles
@@ -219,15 +192,15 @@
 
       const blocs = correspondances.map(v => {
         const vehiculeDesc = [v.fabricant, v.modele].filter(Boolean).join(" ") || "Véhicule non précisé";
-        const couleurTxt = v.couleur ? ` <strong>Couleur :</strong> ${v.couleur}` : "";
+        const couleurTxt = v.couleur ? `<br /><strong>Couleur :</strong> ${v.couleur}` : "";
         const achatTxt = v.dateAchat ? `<br /><span class="petit"><strong>Date d'achat :</strong> ${v.dateAchat}</span>` : "";
 
         return `
           <div class="fiche-vehicule">
             <strong>Unité : ${v.unite || "—"}</strong> (${v.immatriculationAffichage})<br />
             <strong>Occupant(s) :</strong> ${formaterOccupants(v)}<br />
-            <strong>Véhicule :</strong> ${vehiculeDesc}</strong><br />
-            ${couleurTxt}<br />
+            <strong>Véhicule :</strong> ${vehiculeDesc}
+            ${couleurTxt}
             ${achatTxt}
           </div>`;
       }).join("");
@@ -254,56 +227,6 @@
     });
     document.getElementById("champPlaque").addEventListener("keydown", (e) => {
       if (e.key === "Enter") afficherValidation(e.target.value);
-    });
-
-    document.getElementById("fichierPhoto").addEventListener("change", async (e) => {
-      const fichier = e.target.files[0];
-      if (!fichier) return;
-
-      const img = document.getElementById("apercu");
-      const etat = document.getElementById("etatOcr");
-      const zoneCand = document.getElementById("zoneCandidats");
-
-      img.src = URL.createObjectURL(fichier);
-      img.style.display = "block";
-      zoneCand.innerHTML = "";
-      etat.textContent = "Analyse OCR en cours...";
-
-      try {
-        const { data } = await Tesseract.recognize(fichier, "eng", {
-          tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789- "
-        });
-
-        const lignes = data.text.split(/\r?\n/);
-        const candidats = [...new Set(
-          lignes
-            .map(l => normaliserPlaque(l))
-            .filter(estCandidatPlaque)
-        )];
-
-        etat.textContent = `Texte brut détecté : "${data.text.trim().replace(/\s+/g, " ")}"`;
-
-        if (candidats.length === 0) {
-          zoneCand.innerHTML = `<span class="petit">Aucun candidat de plaque détecté.</span>`;
-          return;
-        }
-
-        zoneCand.innerHTML = `<div class="petit">Candidats détectés (cliquer pour vérifier) :</div>`;
-        candidats.forEach(cand => {
-          const btn = document.createElement("button");
-          btn.textContent = cand;
-          btn.onclick = () => {
-            document.getElementById("champPlaque").value = cand;
-            afficherValidation(cand);
-          };
-          zoneCand.appendChild(btn);
-        });
-
-        document.getElementById("champPlaque").value = candidats[0];
-        afficherValidation(candidats[0]);
-      } catch (err) {
-        etat.textContent = `Erreur OCR : ${err.message}`;
-      }
     });
   </script>
 </body>
